@@ -104,7 +104,10 @@ export function ReportsTab({ data, privacyBlur }: ReportsTabProps) {
   }, [entity.id, monthValue, period]);
 
   useEffect(() => {
-    loadReport();
+    const timer = window.setTimeout(() => {
+      void loadReport();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadReport]);
 
   const buckets =

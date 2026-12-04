@@ -155,9 +155,11 @@ export function TreasuryApp() {
   }, [fetchOverview, loadPendingOffline]);
 
   useEffect(() => {
-    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
-    fetchOverview(false);
-    loadPendingOffline();
+    const initTimer = window.setTimeout(() => {
+      setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+      void fetchOverview(false);
+      void loadPendingOffline();
+    }, 0);
 
     const handleOnline = () => {
       setIsOnline(true);
@@ -168,6 +170,7 @@ export function TreasuryApp() {
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
     return () => {
+      window.clearTimeout(initTimer);
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };

@@ -1,0 +1,65 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: Typecheck, Lint & Production Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: pnpm exec tsc --noEmit
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: Build Next.js & Serwist PWA
+        env:
+          DATABASE_URL: mysql://root:root@127.0.0.1:3306/personal_bank_bitcoin
+          BASE_RPC_URL: https://mainnet.base.org
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${{ secrets.NEXT_PUBLIC_VAPID_PUBLIC_KEY || 'BFzDZQQg0VoFnmtwGCeRxCbLaywIkVtNtNE1ai310mV68BRk71_9LbsLtWT76ca-c4doyJC_191fnfCIt_-a4WE' }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY || 'DnXKGyL3ZLVn4GBqAyLBlTxsPpsHIcjBEtEMCyRzVps' }}
+          VAPID_SUBJECT: mailto:treasury@localhost.local
+        run: pnpm build
+
+  cd:
+    name: Trigger Deploy Webhook
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Call deploy webhook (if configured)
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+        run: |
+          if [ -n "$DEPLOY_WEBHOOK_URL" ]; then
+            curl -fsSL -X POST "$DEPLOY_WEBHOOK_URL"
+            echo "Deploy webhook triggered."
+          else
+            echo "DEPLOY_WEBHOOK_URL secret not set; skipping remote deploy trigger."
+          fi
