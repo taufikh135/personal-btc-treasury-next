@@ -22,6 +22,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = auditSchema.parse(body);
 
+    const now = new Date();
     const auditResults: Array<{
       accountId: number;
       varianceIdr: number;
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
           actualBalanceIdr: item.actualBalanceIdr,
           varianceIdr,
           note: item.note ?? "Sensus Saldo",
+          auditedAt: now,
         });
 
         if (varianceIdr !== 0) {
@@ -62,6 +64,7 @@ export async function POST(request: Request) {
             toAccountId: varianceIdr > 0 ? item.accountId : null,
             category: "Sensus Saldo",
             note: `Penyesuaian audit (${varianceIdr > 0 ? "+" : ""}${varianceIdr} IDR)${item.note ? `: ${item.note}` : ""}`,
+            occurredAt: now,
           });
         }
 
