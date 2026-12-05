@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TreasuryOverview } from "@/types/treasury";
 import { formatIdr } from "@/lib/format";
 import {
@@ -51,6 +51,14 @@ type ParentTabId = "monitor" | "risk" | "audit" | "settings";
 type ChildTabId = "ledger" | "obligations" | "reports" | "account";
 
 const REMEMBER_DEVICE_KEY = "btc_treasury_remember_device";
+const ACTIVE_ENTITY_KEY = "btc_treasury_active_entity_id";
+
+function getStoredEntityId(): number | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.localStorage.getItem(ACTIVE_ENTITY_KEY);
+  const num = raw ? Number(raw) : NaN;
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
 
 export function TreasuryApp() {
   const [data, setData] = useState<TreasuryOverview | null>(null);
@@ -112,7 +120,7 @@ export function TreasuryApp() {
               : ent
           ),
         };
-        void setCachedDashboard(syncedNext);
+        void setCachedDashboard(syncedNext, activeId);
         return syncedNext;
       });
     },
@@ -136,6 +144,25 @@ export function TreasuryApp() {
     async (forceRefresh = false, entityIdOverride?: number) => {
       const targetEntityId = entityIdOverride ?? activeEntityId;
       setRefreshing(true);
+
+      const loadFromCache = async () => {
+        const cached = await getCachedDashboard<TreasuryOverview>(targetEntityId);
+        if (cached) {
+          setData(cached.data);
+          if (!pinCheckedOnce) {
+            setPrivacyBlur(cached.data.settings.privacyModeDefault);
+            setPinCheckedOnce(true);
+          }
+        }
+      };
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await loadFromCache();
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
       try {
         const res = await fetch(
           `/api/treasury/overview?entityId=${targetEntityId}${forceRefresh ? "&refresh=1&notify=1" : ""}`,
@@ -144,7 +171,7 @@ export function TreasuryApp() {
         if (!res.ok) throw new Error("Failed to fetch overview");
         const json = (await res.json()) as TreasuryOverview;
         setData(json);
-        await setCachedDashboard(json);
+        await setCachedDashboard(json, targetEntityId);
         if (!pinCheckedOnce) {
           setPrivacyBlur(json.settings.privacyModeDefault);
           const remembered =
@@ -156,10 +183,7 @@ export function TreasuryApp() {
           setPinCheckedOnce(true);
         }
       } catch {
-        const cached = await getCachedDashboard<TreasuryOverview>();
-        if (cached) {
-          setData(cached.data);
-        }
+        await loadFromCache();
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -182,11 +206,26 @@ export function TreasuryApp() {
     }
   }, [fetchOverview, loadPendingOffline]);
 
+  const didInitRef = useRef(false);
+
   useEffect(() => {
-    const initTimer = window.setTimeout(() => {
-      setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
-      void fetchOverview(false);
-      void loadPendingOffline();
+    const initTimer = window.setTimeout(async () => {
+      if (!didInitRef.current) {
+        didInitRef.current = true;
+        const storedId = getStoredEntityId();
+        const targetId = storedId ?? 1;
+        if (storedId && storedId !== 1) {
+          setActiveEntityId(storedId);
+        }
+        const onlineNow =
+          typeof navigator !== "undefined" ? navigator.onLine : true;
+        setIsOnline(onlineNow);
+        if (onlineNow) {
+          await syncAllOfflineQueues().catch(() => {});
+        }
+        await loadPendingOffline();
+        await fetchOverview(false, targetId);
+      }
     }, 0);
 
     const handleOnline = () => {
@@ -206,6 +245,9 @@ export function TreasuryApp() {
 
   async function handleSelectEntity(id: number) {
     setActiveEntityId(id);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(ACTIVE_ENTITY_KEY, String(id));
+    }
     setShowEntityModal(false);
     setChildTab("ledger");
     await fetchOverview(false, id);

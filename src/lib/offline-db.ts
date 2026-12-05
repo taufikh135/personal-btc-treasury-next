@@ -84,20 +84,27 @@ export async function removeOfflineTx(clientTxId: string) {
   await db.delete("pendingTx", clientTxId);
 }
 
-export async function setCachedDashboard(data: unknown) {
+export async function setCachedDashboard(data: unknown, entityId?: number) {
   const db = await getOfflineDb();
+  const key = entityId ? `dashboard:${entityId}` : "dashboard";
   await db.put("cachedState", {
-    key: "dashboard",
+    key,
     data,
     updatedAt: new Date().toISOString(),
   });
 }
 
-export async function getCachedDashboard<T>(): Promise<{
+export async function getCachedDashboard<T>(entityId?: number): Promise<{
   data: T;
   updatedAt: string;
 } | null> {
   const db = await getOfflineDb();
+  if (entityId) {
+    const byEntity = await db.get("cachedState", `dashboard:${entityId}`);
+    if (byEntity) {
+      return { data: byEntity.data as T, updatedAt: byEntity.updatedAt };
+    }
+  }
   const row = await db.get("cachedState", "dashboard");
   if (!row) return null;
   return { data: row.data as T, updatedAt: row.updatedAt };
