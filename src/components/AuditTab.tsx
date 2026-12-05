@@ -8,6 +8,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -41,6 +42,9 @@ export function AuditTab({ data, privacyBlur, onRefresh }: AuditTabProps) {
   }
 
   const snaps = data.snapshots;
+  const isNegative = data.netEquity.idr < 0;
+  const chartColor = isNegative ? "#e11d48" : "#059669";
+  const latestTextCls = isNegative ? "text-rose-600" : "text-emerald-600";
 
   return (
     <div className="space-y-4 pb-4">
@@ -87,14 +91,23 @@ export function AuditTab({ data, privacyBlur, onRefresh }: AuditTabProps) {
                     axisLine={false}
                   />
                   <YAxis
+                    domain={[
+                      (dataMin: number) => Math.min(0, dataMin),
+                      (dataMax: number) => Math.max(0, dataMax),
+                    ]}
                     tick={{ fontSize: 10, fill: "#64748b" }}
                     tickLine={false}
                     axisLine={false}
                     tickFormatter={(v) =>
-                      Number(v) >= 1_000_000
+                      Math.abs(Number(v)) >= 1_000_000
                         ? `${(Number(v) / 1_000_000).toFixed(1)}jt`
                         : `${Math.round(Number(v) / 1000)}rb`
                     }
+                  />
+                  <ReferenceLine
+                    y={0}
+                    stroke="#94a3b8"
+                    strokeDasharray="4 4"
                   />
                   <Tooltip
                     formatter={(value) => [
@@ -110,9 +123,9 @@ export function AuditTab({ data, privacyBlur, onRefresh }: AuditTabProps) {
                   <Line
                     type="monotone"
                     dataKey="netEquityIdr"
-                    stroke="#059669"
+                    stroke={chartColor}
                     strokeWidth={2.5}
-                    dot={{ r: 3, fill: "#059669" }}
+                    dot={{ r: 3, fill: chartColor }}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -126,7 +139,7 @@ export function AuditTab({ data, privacyBlur, onRefresh }: AuditTabProps) {
           <div className="mt-2 flex justify-between text-[11px] text-slate-500">
             <span>{snaps.length} hari tercatat</span>
             <span
-              className={`font-mono font-semibold text-emerald-600 ${blurCls}`}
+              className={`font-mono font-semibold ${latestTextCls} ${blurCls}`}
             >
               Terbaru: {formatIdr(data.netEquity.idr, true)}
             </span>
@@ -159,7 +172,9 @@ export function AuditTab({ data, privacyBlur, onRefresh }: AuditTabProps) {
                   </div>
                   <div className="text-right">
                     <p
-                      className={`font-mono font-bold text-emerald-600 ${blurCls}`}
+                      className={`font-mono font-bold ${
+                        s.netEquityIdr < 0 ? "text-rose-600" : "text-emerald-600"
+                      } ${blurCls}`}
                     >
                       {formatIdr(s.netEquityIdr, true)}
                     </p>
