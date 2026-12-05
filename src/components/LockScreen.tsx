@@ -1,14 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Fingerprint, Lock, ShieldCheck } from "lucide-react";
+import { Lock, ShieldCheck } from "lucide-react";
 
 interface LockScreenProps {
-  hasBiometric: boolean;
   onUnlock: () => void;
 }
 
-export function LockScreen({ hasBiometric, onUnlock }: LockScreenProps) {
+export function LockScreen({ onUnlock }: LockScreenProps) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
@@ -34,28 +33,6 @@ export function LockScreen({ hasBiometric, onUnlock }: LockScreenProps) {
       setError("Gagal verifikasi (offline?).");
     } finally {
       setChecking(false);
-    }
-  }
-
-  async function handleBiometric() {
-    setError("");
-    try {
-      if (!window.PublicKeyCredential) {
-        setError("Biometric WebAuthn tidak didukung di browser ini.");
-        return;
-      }
-      const challenge = new Uint8Array(32);
-      window.crypto.getRandomValues(challenge);
-      await navigator.credentials.get({
-        publicKey: {
-          challenge,
-          timeout: 60000,
-          userVerification: "required",
-        },
-      });
-      onUnlock();
-    } catch {
-      setError("Verifikasi biometrik dibatalkan atau gagal.");
     }
   }
 
@@ -99,17 +76,6 @@ export function LockScreen({ hasBiometric, onUnlock }: LockScreenProps) {
             {checking ? "Memverifikasi..." : "Buka Vault"}
           </button>
         </form>
-
-        {hasBiometric && (
-          <button
-            type="button"
-            onClick={handleBiometric}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 py-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
-          >
-            <Fingerprint className="h-4 w-4 text-indigo-600" />
-            Gunakan Biometrik / Passkey
-          </button>
-        )}
       </div>
     </div>
   );

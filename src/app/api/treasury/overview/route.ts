@@ -325,7 +325,6 @@ export async function GET(request: Request) {
         hfAlertThreshold: hfThreshold,
         pegDeviationThresholdPct: pegThreshold,
         hasPin: Boolean(settingsRow?.pinHash),
-        hasBiometric: Boolean(settingsRow?.webauthnCredentialId),
         privacyModeDefault: Boolean(settingsRow?.privacyModeDefault),
       },
       entities: entitySummaries,

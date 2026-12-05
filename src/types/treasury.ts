@@ -151,7 +151,6 @@ export interface TreasuryOverview {
     hfAlertThreshold: number;
     pegDeviationThresholdPct: number;
     hasPin: boolean;
-    hasBiometric: boolean;
     privacyModeDefault: boolean;
   };
   entities: TreasuryEntity[];

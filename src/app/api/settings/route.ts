@@ -28,7 +28,6 @@ const patchSettingsSchema = z.object({
   pegDeviationThresholdPct: z.number().min(0.1).max(50).optional(),
   privacyModeDefault: z.boolean().optional(),
   newPin: z.string().min(4).max(12).nullable().optional(),
-  webauthnCredentialId: z.string().nullable().optional(),
 });
 
 export async function PATCH(request: Request) {
@@ -61,9 +60,6 @@ export async function PATCH(request: Request) {
     }
     if (parsed.newPin !== undefined) {
       updates.pinHash = parsed.newPin ? hashPin(parsed.newPin) : null;
-    }
-    if (parsed.webauthnCredentialId !== undefined) {
-      updates.webauthnCredentialId = parsed.webauthnCredentialId;
     }
 
     if (Object.keys(updates).length > 0) {

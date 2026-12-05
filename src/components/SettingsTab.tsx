@@ -6,7 +6,6 @@ import {
   Bell,
   Download,
   EyeOff,
-  Fingerprint,
   KeyRound,
   Upload,
   Wallet,
@@ -45,7 +44,6 @@ export function SettingsTab({ data, onRefresh }: SettingsTabProps) {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [pushStatus, setPushStatus] = useState("");
-  const [bioStatus, setBioStatus] = useState("");
   const [backupStatus, setBackupStatus] = useState("");
 
   async function handleSaveSettings(e: React.FormEvent) {
@@ -126,54 +124,6 @@ export function SettingsTab({ data, onRefresh }: SettingsTabProps) {
     } catch (err) {
       setPushStatus(
         err instanceof Error ? err.message : "Gagal mengaktifkan Push"
-      );
-    }
-  }
-
-  async function handleRegisterBiometric() {
-    setBioStatus("");
-    try {
-      if (!window.PublicKeyCredential) {
-        setBioStatus("Browser/perangkat tidak mendukung WebAuthn Biometrik.");
-        return;
-      }
-      const challenge = new Uint8Array(32);
-      const userId = new Uint8Array(16);
-      window.crypto.getRandomValues(challenge);
-      window.crypto.getRandomValues(userId);
-      const cred = (await navigator.credentials.create({
-        publicKey: {
-          challenge,
-          rp: { name: "Personal BTC Treasury" },
-          user: {
-            id: userId,
-            name: "treasury-owner",
-            displayName: "Treasury Owner",
-          },
-          pubKeyCredParams: [
-            { alg: -7, type: "public-key" },
-            { alg: -257, type: "public-key" },
-          ],
-          authenticatorSelection: {
-            authenticatorAttachment: "platform",
-            userVerification: "required",
-          },
-          timeout: 60000,
-        },
-      })) as PublicKeyCredential | null;
-
-      if (!cred) throw new Error("Pendaftaran biometrik dibatalkan.");
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ webauthnCredentialId: cred.id }),
-      });
-      if (!res.ok) throw new Error("Gagal menyimpan kredensial biometrik.");
-      setBioStatus("Biometrik / Passkey berhasil diaktifkan!");
-      await onRefresh();
-    } catch (err) {
-      setBioStatus(
-        err instanceof Error ? err.message : "Gagal mendaftarkan biometrik."
       );
     }
   }
@@ -287,6 +237,10 @@ export function SettingsTab({ data, onRefresh }: SettingsTabProps) {
                 Hapus App PIN
               </button>
             )}
+            <p className="mt-1 text-[10px] text-slate-400">
+              PIN hanya diminta di browser Web Desktop; perangkat Mobile otomatis
+              melewati kunci PIN agar tetap lancar offline.
+            </p>
           </div>
 
           <label className="mt-3 flex items-center justify-between rounded-2xl bg-slate-50 px-3 py-2.5 text-xs">
@@ -335,33 +289,6 @@ export function SettingsTab({ data, onRefresh }: SettingsTabProps) {
         </button>
         {pushStatus && (
           <p className="mt-2 text-xs text-slate-600">{pushStatus}</p>
-        )}
-      </section>
-
-      {/* Biometric Passkey */}
-      <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex items-center gap-2">
-          <Fingerprint className="h-4 w-4 text-indigo-600" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-            Biometrik / Passkey Lock
-          </h2>
-        </div>
-        <p className="mt-1 text-[11px] text-slate-500">
-          {data.settings.hasBiometric
-            ? "Biometrik sudah aktif untuk membuka kunci PIN lebih cepat."
-            : "Daftarkan sidik jari / FaceID perangkat untuk membuka Vault."}
-        </p>
-        <button
-          type="button"
-          onClick={handleRegisterBiometric}
-          className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50 py-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-        >
-          {data.settings.hasBiometric
-            ? "Perbarui Biometrik / Passkey"
-            : "Aktifkan Biometrik / Passkey"}
-        </button>
-        {bioStatus && (
-          <p className="mt-2 text-xs text-slate-600">{bioStatus}</p>
         )}
       </section>
 

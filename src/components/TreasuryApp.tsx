@@ -49,6 +49,17 @@ import {
 type ParentTabId = "monitor" | "risk" | "audit" | "settings";
 type ChildTabId = "ledger" | "obligations" | "reports" | "account";
 
+function isMobileClient(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isMobileUa =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isTouchNarrow =
+    navigator.maxTouchPoints > 0 &&
+    (window.matchMedia?.("(max-width: 767px)")?.matches ?? false);
+  return isMobileUa || isTouchNarrow;
+}
+
 export function TreasuryApp() {
   const [data, setData] = useState<TreasuryOverview | null>(null);
   const [activeEntityId, setActiveEntityId] = useState<number>(1);
@@ -73,6 +84,7 @@ export function TreasuryApp() {
   const [privacyBlur, setPrivacyBlur] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pinCheckedOnce, setPinCheckedOnce] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [pendingOffline, setPendingOffline] = useState<OfflineTxItem[]>([]);
 
@@ -100,7 +112,7 @@ export function TreasuryApp() {
         await setCachedDashboard(json);
         if (!pinCheckedOnce) {
           setPrivacyBlur(json.settings.privacyModeDefault);
-          if (json.settings.hasPin) {
+          if (json.settings.hasPin && !isMobileClient()) {
             setLocked(true);
           }
           setPinCheckedOnce(true);
@@ -156,6 +168,7 @@ export function TreasuryApp() {
 
   useEffect(() => {
     const initTimer = window.setTimeout(() => {
+      setIsMobile(isMobileClient());
       setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
       void fetchOverview(false);
       void loadPendingOffline();
@@ -257,10 +270,7 @@ export function TreasuryApp() {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-slate-50 text-slate-900 shadow-xl">
       {locked && (
-        <LockScreen
-          hasBiometric={data.settings.hasBiometric}
-          onUnlock={() => setLocked(false)}
-        />
+        <LockScreen onUnlock={() => setLocked(false)} />
       )}
 
       {/* Parent / Child Switcher Modal */}
@@ -578,7 +588,7 @@ export function TreasuryApp() {
             />
           </button>
 
-          {data.settings.hasPin && (
+          {data.settings.hasPin && !isMobile && (
             <button
               type="button"
               onClick={() => setLocked(true)}
