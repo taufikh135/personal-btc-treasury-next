@@ -85,8 +85,35 @@ export function TreasuryApp() {
       setData((prev) => {
         if (!prev) return prev;
         const next = updater(prev);
-        void setCachedDashboard(next);
-        return next;
+        const activeId = next.activeEntity.id;
+        const nextCash = next.accounts.reduce((s, a) => s + a.balanceIdr, 0);
+        const nextGoals = next.goals.reduce(
+          (s, g) => s + g.currentAmountIdr,
+          0
+        );
+        const nextRec = next.obligations
+          .filter((o) => o.direction === "RECEIVABLE" && o.status === "OPEN")
+          .reduce((s, o) => s + o.remainingAmountIdr, 0);
+        const nextPay = next.obligations
+          .filter((o) => o.direction === "PAYABLE" && o.status === "OPEN")
+          .reduce((s, o) => s + o.remainingAmountIdr, 0);
+        const syncedNext: TreasuryOverview = {
+          ...next,
+          entities: next.entities.map((ent) =>
+            ent.id === activeId
+              ? {
+                  ...ent,
+                  cashIdr: nextCash,
+                  totalGoalsIdr: nextGoals,
+                  totalReceivableIdr: nextRec,
+                  totalPayableIdr: nextPay,
+                  netWorthIdr: nextCash + nextGoals + nextRec - nextPay,
+                }
+              : ent
+          ),
+        };
+        void setCachedDashboard(syncedNext);
+        return syncedNext;
       });
     },
     []
