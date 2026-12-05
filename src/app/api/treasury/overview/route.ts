@@ -32,15 +32,34 @@ export async function GET(request: Request) {
 
     await ensureInitialTreasuryData();
 
-    const [settingsRow] = await db
-      .select()
-      .from(treasurySettings)
-      .where(eq(treasurySettings.id, 1));
+    const [
+      settingsRows,
+      allEntities,
+      allAccounts,
+      allObligations,
+      allGoals,
+      allObligationEvents,
+      activeLots,
+      snapshots,
+    ] = await Promise.all([
+      db.select().from(treasurySettings).where(eq(treasurySettings.id, 1)),
+      db.select().from(entities).where(eq(entities.isActive, true)),
+      db.select().from(idrAccounts).where(eq(idrAccounts.isActive, true)),
+      db.select().from(bookObligations).orderBy(desc(bookObligations.createdAt)),
+      db.select().from(bookGoals).orderBy(desc(bookGoals.createdAt)),
+      db
+        .select()
+        .from(obligationEvents)
+        .orderBy(desc(obligationEvents.occurredAt), desc(obligationEvents.id)),
+      db.select().from(debtLots).where(gt(debtLots.remainingUsd, "0")),
+      db
+        .select()
+        .from(dailySnapshots)
+        .orderBy(desc(dailySnapshots.snapshotDate))
+        .limit(30),
+    ]);
 
-    const allEntities = await db
-      .select()
-      .from(entities)
-      .where(eq(entities.isActive, true));
+    const [settingsRow] = settingsRows;
 
     const activeEntity =
       allEntities.find((e) => e.id === requestedEntityId) ??
@@ -52,21 +71,6 @@ export async function GET(request: Request) {
         description: "",
         isActive: true,
       };
-
-    const allAccounts = await db
-      .select()
-      .from(idrAccounts)
-      .where(eq(idrAccounts.isActive, true));
-
-    const allObligations = await db
-      .select()
-      .from(bookObligations)
-      .orderBy(desc(bookObligations.createdAt));
-
-    const allGoals = await db
-      .select()
-      .from(bookGoals)
-      .orderBy(desc(bookGoals.createdAt));
 
     const peggedEntityIds = new Set(
       allEntities.filter((e) => e.includeInPeg).map((e) => e.id)
@@ -105,11 +109,6 @@ export async function GET(request: Request) {
       (a) => a.entityId === activeEntity.id
     );
 
-    const allObligationEvents = await db
-      .select()
-      .from(obligationEvents)
-      .orderBy(desc(obligationEvents.occurredAt), desc(obligationEvents.id));
-
     const eventsByObligation = new Map<number, typeof allObligationEvents>();
     for (const ev of allObligationEvents) {
       const list = eventsByObligation.get(ev.obligationId) ?? [];
@@ -126,50 +125,42 @@ export async function GET(request: Request) {
 
     const activeGoals = allGoals.filter((g) => g.entityId === activeEntity.id);
 
-    const activeBills = await db
-      .select()
-      .from(bookBills)
-      .where(eq(bookBills.entityId, activeEntity.id))
-      .orderBy(asc(bookBills.dueDate));
-
-    const activeCategories = await db
-      .select()
-      .from(transactionCategories)
-      .where(
-        and(
-          eq(transactionCategories.entityId, activeEntity.id),
-          eq(transactionCategories.isActive, true)
-        )
-      );
-
-    const activeLots = await db
-      .select()
-      .from(debtLots)
-      .where(gt(debtLots.remainingUsd, "0"));
-
-    const transactions = await db
-      .select()
-      .from(ledgerTransactions)
-      .where(eq(ledgerTransactions.entityId, activeEntity.id))
-      .orderBy(desc(ledgerTransactions.occurredAt), desc(ledgerTransactions.id))
-      .limit(50);
-
-    const snapshots = await db
-      .select()
-      .from(dailySnapshots)
-      .orderBy(desc(dailySnapshots.snapshotDate))
-      .limit(30);
-
-    const audits = await db
-      .select()
-      .from(balanceAudits)
-      .where(eq(balanceAudits.entityId, activeEntity.id))
-      .orderBy(desc(balanceAudits.auditedAt))
-      .limit(20);
-
-    const [market, aave] = await Promise.all([
+    const [
+      activeBills,
+      activeCategories,
+      transactions,
+      audits,
+      market,
+      aave,
+    ] = await Promise.all([
+      db
+        .select()
+        .from(bookBills)
+        .where(eq(bookBills.entityId, activeEntity.id))
+        .orderBy(asc(bookBills.dueDate)),
+      db
+        .select()
+        .from(transactionCategories)
+        .where(
+          and(
+            eq(transactionCategories.entityId, activeEntity.id),
+            eq(transactionCategories.isActive, true)
+          )
+        ),
+      db
+        .select()
+        .from(ledgerTransactions)
+        .where(eq(ledgerTransactions.entityId, activeEntity.id))
+        .orderBy(desc(ledgerTransactions.occurredAt), desc(ledgerTransactions.id))
+        .limit(50),
+      db
+        .select()
+        .from(balanceAudits)
+        .where(eq(balanceAudits.entityId, activeEntity.id))
+        .orderBy(desc(balanceAudits.auditedAt))
+        .limit(20),
       getMarketData(forceRefresh),
-      getAaveBasePosition(settingsRow?.walletAddress),
+      getAaveBasePosition(settingsRow?.walletAddress, forceRefresh),
     ]);
 
     const peg = calculatePegSummary({

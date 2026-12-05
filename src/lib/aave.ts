@@ -155,6 +155,16 @@ export interface AavePositionData {
 }
 
 const RAY = 1e27;
+const AAVE_CACHE_TTL_MS = 60_000;
+
+const globalForAave = globalThis as unknown as {
+  aavePositionCache?: Map<string, { data: AavePositionData; cachedAt: number }>;
+};
+
+const aaveCache =
+  globalForAave.aavePositionCache ??
+  new Map<string, { data: AavePositionData; cachedAt: number }>();
+globalForAave.aavePositionCache = aaveCache;
 
 function getClient() {
   const rpcUrl = process.env.BASE_RPC_URL || "https://mainnet.base.org";
@@ -165,7 +175,8 @@ function getClient() {
 }
 
 export async function getAaveBasePosition(
-  walletAddress?: string | null
+  walletAddress?: string | null,
+  forceRefresh = false
 ): Promise<AavePositionData> {
   const fetchedAt = new Date().toISOString();
   if (!walletAddress || !isAddress(walletAddress)) {
@@ -188,6 +199,15 @@ export async function getAaveBasePosition(
   }
 
   const user = walletAddress as Address;
+  const cacheKey = user.toLowerCase();
+  const cached = aaveCache.get(cacheKey);
+  if (
+    !forceRefresh &&
+    cached &&
+    Date.now() - cached.cachedAt < AAVE_CACHE_TTL_MS
+  ) {
+    return cached.data;
+  }
   const client = getClient();
 
   try {
@@ -305,7 +325,7 @@ export async function getAaveBasePosition(
         totalDebtUsd / (totalBtcCollateral * (liquidationThresholdPct / 100));
     }
 
-    return {
+    const result: AavePositionData = {
       isConfigured: true,
       walletAddress: user,
       network: "Base Mainnet",
@@ -321,7 +341,12 @@ export async function getAaveBasePosition(
       assets,
       fetchedAt,
     };
+    aaveCache.set(cacheKey, { data: result, cachedAt: Date.now() });
+    return result;
   } catch (err) {
+    if (cached) {
+      return cached.data;
+    }
     return {
       isConfigured: true,
       walletAddress: user,
