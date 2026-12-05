@@ -440,10 +440,9 @@ export function EntityLedgerView({
     );
   }
 
-  const totalGoalsAllocated = data.goals.reduce(
-    (s, g) => s + g.currentAmountIdr,
-    0
-  );
+  const totalGoalsAllocated = data.goals
+    .filter((g) => g.includeInNetWorth)
+    .reduce((s, g) => s + g.currentAmountIdr, 0);
   const unpaidBills = data.bills.filter((b) => b.status === "UNPAID");
   const totalUnpaidBills = unpaidBills.reduce((s, b) => s + b.amountIdr, 0);
 

@@ -68,6 +68,7 @@ export interface BookGoal {
   currentAmountIdr: number;
   targetDate: string | null;
   note: string | null;
+  includeInNetWorth: boolean;
   status: "ACTIVE" | "COMPLETED";
   createdAt: string;
 }

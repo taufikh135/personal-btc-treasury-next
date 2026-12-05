@@ -81,7 +81,7 @@ export async function GET(request: Request) {
       .filter((a) => peggedEntityIds.has(a.entityId))
       .reduce((sum, acc) => sum + acc.balanceIdr, 0);
     const totalPeggedGoalsIdr = allGoals
-      .filter((g) => peggedEntityIds.has(g.entityId))
+      .filter((g) => peggedEntityIds.has(g.entityId) && g.includeInNetWorth)
       .reduce((sum, g) => sum + g.currentAmountIdr, 0);
     const totalPeggedReceivableIdr = allObligations
       .filter(
@@ -282,7 +282,7 @@ export async function GET(request: Request) {
         .filter((a) => a.entityId === ent.id)
         .reduce((s, a) => s + a.balanceIdr, 0);
       const goalsTotal = allGoals
-        .filter((g) => g.entityId === ent.id)
+        .filter((g) => g.entityId === ent.id && g.includeInNetWorth)
         .reduce((s, g) => s + g.currentAmountIdr, 0);
       const openPayable = allObligations
         .filter(

@@ -43,6 +43,7 @@ export function GoalsView({
   const [initialAmount, setInitialAmount] = useState("0");
   const [targetDate, setTargetDate] = useState("");
   const [note, setNote] = useState("");
+  const [includeInNetWorth, setIncludeInNetWorth] = useState(true);
   const [saving, setSaving] = useState(false);
 
   // Deposit / Withdraw modal
@@ -62,6 +63,7 @@ export function GoalsView({
   const [editTarget, setEditTarget] = useState("");
   const [editDate, setEditDate] = useState("");
   const [editNote, setEditNote] = useState("");
+  const [editIncludeInNetWorth, setEditIncludeInNetWorth] = useState(true);
   const [confirmDelete, setConfirmDelete] = useState<BookGoal | null>(null);
   const [refundOnDelete, setRefundOnDelete] = useState(true);
   const [refundAccountId, setRefundAccountId] = useState<number>(
@@ -81,6 +83,7 @@ export function GoalsView({
       currentAmountIdr: initAmt,
       targetDate: targetDate || undefined,
       note: note || undefined,
+      includeInNetWorth,
     };
     try {
       const result = await mutateWithOfflineFallback({
@@ -102,6 +105,7 @@ export function GoalsView({
                 currentAmountIdr: initAmt,
                 targetDate: payload.targetDate ?? null,
                 note: payload.note ?? null,
+                includeInNetWorth,
                 status: initAmt >= targetNum ? "COMPLETED" : "ACTIVE",
                 createdAt: new Date().toISOString(),
               },
@@ -116,6 +120,7 @@ export function GoalsView({
         setInitialAmount("0");
         setTargetDate("");
         setNote("");
+        setIncludeInNetWorth(true);
         setShowCreateModal(false);
         if (result.offline) await onSyncOffline?.();
         else await onRefresh();
@@ -197,6 +202,7 @@ export function GoalsView({
       targetAmountIdr: tNum,
       targetDate: editDate || null,
       note: editNote || null,
+      includeInNetWorth: editIncludeInNetWorth,
     };
     try {
       const result = await mutateWithOfflineFallback({
@@ -216,6 +222,7 @@ export function GoalsView({
                     targetAmountIdr: tNum,
                     targetDate: payload.targetDate,
                     note: payload.note,
+                    includeInNetWorth: editIncludeInNetWorth,
                     status: g.currentAmountIdr >= tNum ? "COMPLETED" : "ACTIVE",
                   }
                 : g
@@ -350,13 +357,18 @@ export function GoalsView({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <h3 className="text-sm font-bold text-slate-900">
                         {g.title}
                       </h3>
                       {g.status === "COMPLETED" && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                           <CheckCircle2 className="h-3 w-3" /> Tercapai
+                        </span>
+                      )}
+                      {!g.includeInNetWorth && (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+                          Non-Net Worth
                         </span>
                       )}
                     </div>
@@ -379,6 +391,7 @@ export function GoalsView({
                       setEditTarget(String(g.targetAmountIdr));
                       setEditDate(g.targetDate ?? "");
                       setEditNote(g.note ?? "");
+                      setEditIncludeInNetWorth(g.includeInNetWorth);
                     }}
                     className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
                     title="Edit / Hapus Goal"
@@ -520,6 +533,15 @@ export function GoalsView({
                 onChange={(e) => setNote(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900"
               />
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={includeInNetWorth}
+                  onChange={(e) => setIncludeInNetWorth(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                <span>Masukkan ke Net Worth Buku Kas</span>
+              </label>
               <button
                 type="submit"
                 disabled={saving}
@@ -651,6 +673,15 @@ export function GoalsView({
                 onChange={(e) => setEditNote(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900"
               />
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={editIncludeInNetWorth}
+                  onChange={(e) => setEditIncludeInNetWorth(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                <span>Masukkan ke Net Worth Buku Kas</span>
+              </label>
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <button
                   type="button"

@@ -12,6 +12,7 @@ const createGoalSchema = z.object({
   currentAmountIdr: z.number().int().min(0).default(0),
   targetDate: z.string().max(10).optional(),
   note: z.string().max(500).optional(),
+  includeInNetWorth: z.boolean().default(true),
 });
 
 const patchGoalSchema = z.discriminatedUnion("action", [
@@ -34,6 +35,7 @@ const patchGoalSchema = z.discriminatedUnion("action", [
     targetAmountIdr: z.number().int().positive().optional(),
     targetDate: z.string().max(10).nullable().optional(),
     note: z.string().max(500).nullable().optional(),
+    includeInNetWorth: z.boolean().optional(),
   }),
 ]);
 
@@ -59,6 +61,7 @@ export async function POST(request: Request) {
       currentAmountIdr: parsed.currentAmountIdr,
       targetDate: parsed.targetDate || null,
       note: parsed.note || null,
+      includeInNetWorth: parsed.includeInNetWorth,
       status,
     });
 
@@ -156,6 +159,10 @@ export async function PATCH(request: Request) {
                 ? row.targetDate
                 : parsed.targetDate,
             note: parsed.note === undefined ? row.note : parsed.note,
+            includeInNetWorth:
+              parsed.includeInNetWorth !== undefined
+                ? parsed.includeInNetWorth
+                : row.includeInNetWorth,
             status: nextStatus,
           })
           .where(eq(bookGoals.id, row.id));

@@ -95,10 +95,9 @@ export function TreasuryApp() {
         const next = updater(prev);
         const activeId = next.activeEntity.id;
         const nextCash = next.accounts.reduce((s, a) => s + a.balanceIdr, 0);
-        const nextGoals = next.goals.reduce(
-          (s, g) => s + g.currentAmountIdr,
-          0
-        );
+        const nextGoals = next.goals
+          .filter((g) => g.includeInNetWorth)
+          .reduce((s, g) => s + g.currentAmountIdr, 0);
         const nextRec = next.obligations
           .filter((o) => o.direction === "RECEIVABLE" && o.status === "OPEN")
           .reduce((s, o) => s + o.remainingAmountIdr, 0);

@@ -204,6 +204,7 @@ export const bookGoals = mysqlTable("book_goals", {
     .default(0),
   targetDate: varchar("target_date", { length: 10 }),
   note: text("note"),
+  includeInNetWorth: boolean("include_in_net_worth").notNull().default(true),
   status: mysqlEnum("status", ["ACTIVE", "COMPLETED"])
     .notNull()
     .default("ACTIVE"),
