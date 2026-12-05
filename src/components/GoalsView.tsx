@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { BookGoal, TreasuryOverview } from "@/types/treasury";
 import { formatIdr } from "@/lib/format";
+import { mutateWithOfflineFallback } from "@/lib/offline-sync";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -18,6 +19,8 @@ interface GoalsViewProps {
   data: TreasuryOverview;
   privacyBlur: boolean;
   onRefresh: () => Promise<void>;
+  onSyncOffline?: () => Promise<void>;
+  onOptimistic?: (updater: (prev: TreasuryOverview) => TreasuryOverview) => void;
   onBack: () => void;
 }
 
@@ -25,6 +28,8 @@ export function GoalsView({
   data,
   privacyBlur,
   onRefresh,
+  onSyncOffline,
+  onOptimistic,
   onBack,
 }: GoalsViewProps) {
   const blurCls = privacyBlur ? "blur-sm select-none" : "";
@@ -68,27 +73,52 @@ export function GoalsView({
     const targetNum = Number(targetAmount);
     if (!title.trim() || !targetNum || targetNum <= 0) return;
     setSaving(true);
+    const initAmt = Number(initialAmount) || 0;
+    const payload = {
+      entityId: entity.id,
+      title: title.trim(),
+      targetAmountIdr: targetNum,
+      currentAmountIdr: initAmt,
+      targetDate: targetDate || undefined,
+      note: note || undefined,
+    };
     try {
-      const res = await fetch("/api/goals", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Tambah Goal: ${payload.title}`,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityId: entity.id,
-          title: title.trim(),
-          targetAmountIdr: targetNum,
-          currentAmountIdr: Number(initialAmount) || 0,
-          targetDate: targetDate || undefined,
-          note: note || undefined,
-        }),
+        url: "/api/goals",
+        body: payload,
+        isCreate: true,
+        onOptimistic: (tempId) => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            goals: [
+              {
+                id: tempId,
+                entityId: entity.id,
+                title: payload.title,
+                targetAmountIdr: targetNum,
+                currentAmountIdr: initAmt,
+                targetDate: payload.targetDate ?? null,
+                note: payload.note ?? null,
+                status: initAmt >= targetNum ? "COMPLETED" : "ACTIVE",
+                createdAt: new Date().toISOString(),
+              },
+              ...prev.goals,
+            ],
+          }));
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setTitle("");
         setTargetAmount("");
         setInitialAmount("0");
         setTargetDate("");
         setNote("");
         setShowCreateModal(false);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);
@@ -101,22 +131,52 @@ export function GoalsView({
     const amt = Number(allocAmount);
     if (!amt || amt <= 0) return;
     setSaving(true);
+    const targetGoal = allocGoal.goal;
+    const action = allocGoal.action;
+    const accId = allocWithPocket && allocAccountId ? allocAccountId : undefined;
     try {
-      const res = await fetch("/api/goals", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `${action === "DEPOSIT" ? "Tabung" : "Tarik"} Goal: ${targetGoal.title}`,
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: allocGoal.action,
-          id: allocGoal.goal.id,
+        url: "/api/goals",
+        body: {
+          action,
+          id: targetGoal.id,
           amountIdr: amt,
-          accountId:
-            allocWithPocket && allocAccountId ? allocAccountId : undefined,
-        }),
+          accountId: accId,
+        },
+        onOptimistic: () => {
+          onOptimistic?.((prev) => {
+            const deltaGoal = action === "DEPOSIT" ? amt : -amt;
+            const nextAccounts = accId
+              ? prev.accounts.map((a) =>
+                  a.id === accId
+                    ? { ...a, balanceIdr: a.balanceIdr - deltaGoal }
+                    : a
+                )
+              : prev.accounts;
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              goals: prev.goals.map((g) => {
+                if (g.id !== targetGoal.id) return g;
+                const nextAmt = Math.max(0, g.currentAmountIdr + deltaGoal);
+                return {
+                  ...g,
+                  currentAmountIdr: nextAmt,
+                  status: nextAmt >= g.targetAmountIdr ? "COMPLETED" : "ACTIVE",
+                };
+              }),
+            };
+          });
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setAllocGoal(null);
         setAllocAmount("");
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);
@@ -129,22 +189,44 @@ export function GoalsView({
     const tNum = Number(editTarget);
     if (!editTitle.trim() || !tNum || tNum <= 0) return;
     setSaving(true);
+    const target = editingGoal;
+    const payload = {
+      action: "UPDATE",
+      id: target.id,
+      title: editTitle.trim(),
+      targetAmountIdr: tNum,
+      targetDate: editDate || null,
+      note: editNote || null,
+    };
     try {
-      const res = await fetch("/api/goals", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Edit Goal: ${payload.title}`,
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "UPDATE",
-          id: editingGoal.id,
-          title: editTitle.trim(),
-          targetAmountIdr: tNum,
-          targetDate: editDate || null,
-          note: editNote || null,
-        }),
+        url: "/api/goals",
+        body: payload,
+        onOptimistic: () => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            goals: prev.goals.map((g) =>
+              g.id === target.id
+                ? {
+                    ...g,
+                    title: payload.title,
+                    targetAmountIdr: tNum,
+                    targetDate: payload.targetDate,
+                    note: payload.note,
+                    status: g.currentAmountIdr >= tNum ? "COMPLETED" : "ACTIVE",
+                  }
+                : g
+            ),
+          }));
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setEditingGoal(null);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);
@@ -154,24 +236,40 @@ export function GoalsView({
   async function handleDeleteGoal() {
     if (!confirmDelete) return;
     setSaving(true);
+    const target = confirmDelete;
+    const returnAccId =
+      refundOnDelete && target.currentAmountIdr > 0 && refundAccountId
+        ? refundAccountId
+        : undefined;
     try {
-      const res = await fetch("/api/goals", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Hapus Goal: ${target.title}`,
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: confirmDelete.id,
-          returnToAccountId:
-            refundOnDelete &&
-            confirmDelete.currentAmountIdr > 0 &&
-            refundAccountId
-              ? refundAccountId
-              : undefined,
-        }),
+        url: "/api/goals",
+        body: { id: target.id, returnToAccountId: returnAccId },
+        onOptimistic: () => {
+          onOptimistic?.((prev) => {
+            const nextAccounts = returnAccId
+              ? prev.accounts.map((a) =>
+                  a.id === returnAccId
+                    ? { ...a, balanceIdr: a.balanceIdr + target.currentAmountIdr }
+                    : a
+                )
+              : prev.accounts;
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              goals: prev.goals.filter((g) => g.id !== target.id),
+            };
+          });
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setConfirmDelete(null);
         setEditingGoal(null);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);

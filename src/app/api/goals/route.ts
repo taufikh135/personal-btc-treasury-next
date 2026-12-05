@@ -52,7 +52,7 @@ export async function POST(request: Request) {
         ? "COMPLETED"
         : "ACTIVE";
 
-    await db.insert(bookGoals).values({
+    const [inserted] = await db.insert(bookGoals).values({
       entityId: parsed.entityId,
       title: parsed.title.trim(),
       targetAmountIdr: parsed.targetAmountIdr,
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
       status,
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id: inserted.insertId });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create goal" },

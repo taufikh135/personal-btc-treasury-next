@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { TreasuryOverview } from "@/types/treasury";
 import { formatIdr, formatShortDate } from "@/lib/format";
+import { mutateWithOfflineFallback } from "@/lib/offline-sync";
 import {
   ArrowLeft,
   Check,
@@ -23,6 +24,8 @@ interface BookAccountTabProps {
   data: TreasuryOverview;
   privacyBlur: boolean;
   onRefresh: () => Promise<void>;
+  onSyncOffline?: () => Promise<void>;
+  onOptimistic?: (updater: (prev: TreasuryOverview) => TreasuryOverview) => void;
   onArchiveBook: (id: number) => Promise<void>;
 }
 
@@ -30,6 +33,8 @@ export function BookAccountTab({
   data,
   privacyBlur,
   onRefresh,
+  onSyncOffline,
+  onOptimistic,
   onArchiveBook,
 }: BookAccountTabProps) {
   const blurCls = privacyBlur ? "blur-sm select-none" : "";
@@ -87,20 +92,44 @@ export function BookAccountTab({
     if (!bookName.trim()) return;
     setSavingBook(true);
     setBookMsg("");
+    const trimmed = bookName.trim();
     try {
-      const res = await fetch("/api/entities", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Ubah Buku Kas: ${trimmed}`,
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        url: "/api/entities",
+        body: {
           id: entity.id,
-          name: bookName.trim(),
+          name: trimmed,
           kind: bookKind,
           includeInPeg,
-        }),
+        },
+        onOptimistic: () => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            activeEntity: {
+              ...prev.activeEntity,
+              name: trimmed,
+              kind: bookKind,
+              includeInPeg,
+            },
+            entities: prev.entities.map((ent) =>
+              ent.id === entity.id
+                ? { ...ent, name: trimmed, kind: bookKind, includeInPeg }
+                : ent
+            ),
+          }));
+        },
       });
-      if (!res.ok) throw new Error("Gagal menyimpan profil buku kas");
-      setBookMsg("Pengaturan buku kas disimpan.");
-      await onRefresh();
+      if (!result.ok) throw new Error(result.error ?? "Gagal menyimpan profil buku kas");
+      setBookMsg(
+        result.offline
+          ? "Tersimpan offline. Akan sinkron saat online."
+          : "Pengaturan buku kas disimpan."
+      );
+      if (result.offline) await onSyncOffline?.();
+      else await onRefresh();
     } catch (err) {
       setBookMsg(err instanceof Error ? err.message : "Error");
     } finally {
@@ -111,82 +140,175 @@ export function BookAccountTab({
   async function handleAddPocket(e: React.FormEvent) {
     e.preventDefault();
     if (!newAccName.trim()) return;
-    await fetch("/api/accounts", {
+    const name = newAccName.trim();
+    const bal = Number(newAccBal) || 0;
+    const result = await mutateWithOfflineFallback({
+      entityId: entity.id,
+      label: `Tambah Rekening: ${name}`,
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+      url: "/api/accounts",
+      body: {
         entityId: entity.id,
-        name: newAccName.trim(),
+        name,
         type: newAccType,
-        balanceIdr: Number(newAccBal) || 0,
-      }),
+        balanceIdr: bal,
+      },
+      isCreate: true,
+      onOptimistic: (tempId) => {
+        onOptimistic?.((prev) => {
+          const nextAccounts = [
+            ...prev.accounts,
+            {
+              id: tempId,
+              entityId: entity.id,
+              groupKind: entity.kind === "BUSINESS" ? "BUSINESS" : "PERSONAL",
+              includeInPeg: entity.includeInPeg,
+              name,
+              type: newAccType,
+              balanceIdr: bal,
+              isActive: true,
+            } as TreasuryOverview["accounts"][number],
+          ];
+          return {
+            ...prev,
+            accounts: nextAccounts,
+          };
+        });
+      },
     });
     setNewAccName("");
     setNewAccBal("0");
     setShowAddPocket(false);
-    await onRefresh();
+    if (result.offline) await onSyncOffline?.();
+    else await onRefresh();
   }
 
   async function handleRenamePocket(id: number) {
     if (!editingPocketName.trim()) return;
-    await fetch("/api/accounts", {
+    const name = editingPocketName.trim();
+    const result = await mutateWithOfflineFallback({
+      entityId: entity.id,
+      label: `Rename Rekening: ${name}`,
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, name: editingPocketName.trim() }),
+      url: "/api/accounts",
+      body: { id, name },
+      onOptimistic: () => {
+        onOptimistic?.((prev) => ({
+          ...prev,
+          accounts: prev.accounts.map((a) => (a.id === id ? { ...a, name } : a)),
+        }));
+      },
     });
     setEditingPocketId(null);
-    await onRefresh();
+    if (result.offline) await onSyncOffline?.();
+    else await onRefresh();
   }
 
   async function handleDeletePocket(id: number) {
-    await fetch("/api/accounts", {
+    const result = await mutateWithOfflineFallback({
+      entityId: entity.id,
+      label: "Hapus Rekening",
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, isActive: false }),
+      url: "/api/accounts",
+      body: { id, isActive: false },
+      onOptimistic: () => {
+        onOptimistic?.((prev) => {
+          const nextAccounts = prev.accounts.filter((a) => a.id !== id);
+          return {
+            ...prev,
+            accounts: nextAccounts,
+          };
+        });
+      },
     });
-    await onRefresh();
+    if (result.offline) await onSyncOffline?.();
+    else await onRefresh();
   }
 
   async function handleAddCategory(e: React.FormEvent) {
     e.preventDefault();
     if (!newCatName.trim()) return;
-    await fetch("/api/categories", {
+    const name = newCatName.trim();
+    const budget = newCatBudget ? Number(newCatBudget) : null;
+    const result = await mutateWithOfflineFallback({
+      entityId: entity.id,
+      label: `Tambah Kategori: ${name}`,
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+      url: "/api/categories",
+      body: {
         entityId: entity.id,
-        name: newCatName.trim(),
+        name,
         kind: newCatKind,
-        monthlyBudgetIdr: newCatBudget ? Number(newCatBudget) : null,
-      }),
+        monthlyBudgetIdr: budget,
+      },
+      isCreate: true,
+      onOptimistic: (tempId) => {
+        onOptimistic?.((prev) => ({
+          ...prev,
+          categories: [
+            ...prev.categories,
+            {
+              id: tempId,
+              entityId: entity.id,
+              name,
+              kind: newCatKind,
+              monthlyBudgetIdr: budget,
+              isActive: true,
+            },
+          ],
+        }));
+      },
     });
     setNewCatName("");
     setNewCatBudget("");
-    await onRefresh();
+    if (result.offline) await onSyncOffline?.();
+    else await onRefresh();
   }
 
   async function handleRenameCategory(id: number) {
     if (!editingCatName.trim()) return;
-    await fetch("/api/categories", {
+    const name = editingCatName.trim();
+    const budget = editingCatBudget ? Number(editingCatBudget) : null;
+    const result = await mutateWithOfflineFallback({
+      entityId: entity.id,
+      label: `Edit Kategori: ${name}`,
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+      url: "/api/categories",
+      body: {
         id,
-        name: editingCatName.trim(),
-        monthlyBudgetIdr: editingCatBudget ? Number(editingCatBudget) : null,
-      }),
+        name,
+        monthlyBudgetIdr: budget,
+      },
+      onOptimistic: () => {
+        onOptimistic?.((prev) => ({
+          ...prev,
+          categories: prev.categories.map((c) =>
+            c.id === id ? { ...c, name, monthlyBudgetIdr: budget } : c
+          ),
+        }));
+      },
     });
     setEditingCatId(null);
-    await onRefresh();
+    if (result.offline) await onSyncOffline?.();
+    else await onRefresh();
   }
 
   async function handleDeleteCategory(id: number) {
-    await fetch("/api/categories", {
+    const result = await mutateWithOfflineFallback({
+      entityId: entity.id,
+      label: "Hapus Kategori",
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, isActive: false }),
+      url: "/api/categories",
+      body: { id, isActive: false },
+      onOptimistic: () => {
+        onOptimistic?.((prev) => ({
+          ...prev,
+          categories: prev.categories.filter((c) => c.id !== id),
+        }));
+      },
     });
-    await onRefresh();
+    if (result.offline) await onSyncOffline?.();
+    else await onRefresh();
   }
 
   async function handleSubmitAudit(e: React.FormEvent) {

@@ -7,6 +7,7 @@ import {
   formatIdr,
   toLocalDateTimeInput,
 } from "@/lib/format";
+import { mutateWithOfflineFallback } from "@/lib/offline-sync";
 import {
   ArrowLeft,
   CalendarClock,
@@ -23,6 +24,8 @@ interface BillsViewProps {
   data: TreasuryOverview;
   privacyBlur: boolean;
   onRefresh: () => Promise<void>;
+  onSyncOffline?: () => Promise<void>;
+  onOptimistic?: (updater: (prev: TreasuryOverview) => TreasuryOverview) => void;
   onBack: () => void;
 }
 
@@ -58,6 +61,8 @@ export function BillsView({
   data,
   privacyBlur,
   onRefresh,
+  onSyncOffline,
+  onOptimistic,
   onBack,
 }: BillsViewProps) {
   const blurCls = privacyBlur ? "blur-sm select-none" : "";
@@ -104,27 +109,52 @@ export function BillsView({
     const amt = Number(amountIdr);
     if (!title.trim() || !amt || amt <= 0 || !dueDate) return;
     setSaving(true);
+    const payload = {
+      entityId: entity.id,
+      title: title.trim(),
+      amountIdr: amt,
+      category: category || undefined,
+      cycle,
+      dueDate,
+      note: note || undefined,
+    };
     try {
-      const res = await fetch("/api/bills", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Tambah Tagihan: ${payload.title}`,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityId: entity.id,
-          title: title.trim(),
-          amountIdr: amt,
-          category: category || undefined,
-          cycle,
-          dueDate,
-          note: note || undefined,
-        }),
+        url: "/api/bills",
+        body: payload,
+        isCreate: true,
+        onOptimistic: (tempId) => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            bills: [
+              {
+                id: tempId,
+                entityId: entity.id,
+                title: payload.title,
+                amountIdr: amt,
+                category: payload.category ?? null,
+                cycle,
+                dueDate,
+                note: payload.note ?? null,
+                status: "UNPAID",
+                lastPaidAt: null,
+              },
+              ...prev.bills,
+            ],
+          }));
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setTitle("");
         setAmountIdr("");
         setCategory("");
         setNote("");
         setShowCreateModal(false);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);
@@ -135,23 +165,51 @@ export function BillsView({
     e.preventDefault();
     if (!payingBill || !payAccountId) return;
     setSaving(true);
+    const target = payingBill;
+    const paidAmt = Number(payAmount) || target.amountIdr;
+    const paidIso = payOccurredAt
+      ? new Date(payOccurredAt).toISOString()
+      : new Date().toISOString();
     try {
-      const res = await fetch("/api/bills", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Bayar Tagihan: ${target.title}`,
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        url: "/api/bills",
+        body: {
           action: "PAY",
-          id: payingBill.id,
+          id: target.id,
           accountId: payAccountId,
-          amountIdr: Number(payAmount) || payingBill.amountIdr,
-          occurredAt: payOccurredAt
-            ? new Date(payOccurredAt).toISOString()
-            : undefined,
-        }),
+          amountIdr: paidAmt,
+          occurredAt: paidIso,
+        },
+        onOptimistic: () => {
+          onOptimistic?.((prev) => {
+            const nextAccounts = prev.accounts.map((a) =>
+              a.id === payAccountId
+                ? { ...a, balanceIdr: a.balanceIdr - paidAmt }
+                : a
+            );
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              bills: prev.bills.map((b) =>
+                b.id === target.id
+                  ? {
+                      ...b,
+                      status: b.cycle === "ONCE" ? "PAID" : "UNPAID",
+                      lastPaidAt: paidIso,
+                    }
+                  : b
+              ),
+            };
+          });
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setPayingBill(null);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);
@@ -164,24 +222,47 @@ export function BillsView({
     const amt = Number(editAmount);
     if (!editTitle.trim() || !amt || amt <= 0) return;
     setSaving(true);
+    const target = editingBill;
+    const payload = {
+      action: "UPDATE",
+      id: target.id,
+      title: editTitle.trim(),
+      amountIdr: amt,
+      category: editCategory || null,
+      cycle: editCycle,
+      dueDate: editDueDate,
+      note: editNote || null,
+    };
     try {
-      const res = await fetch("/api/bills", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Edit Tagihan: ${payload.title}`,
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "UPDATE",
-          id: editingBill.id,
-          title: editTitle.trim(),
-          amountIdr: amt,
-          category: editCategory || null,
-          cycle: editCycle,
-          dueDate: editDueDate,
-          note: editNote || null,
-        }),
+        url: "/api/bills",
+        body: payload,
+        onOptimistic: () => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            bills: prev.bills.map((b) =>
+              b.id === target.id
+                ? {
+                    ...b,
+                    title: payload.title,
+                    amountIdr: amt,
+                    category: payload.category,
+                    cycle: editCycle,
+                    dueDate: editDueDate,
+                    note: payload.note,
+                  }
+                : b
+            ),
+          }));
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setEditingBill(null);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);
@@ -191,16 +272,26 @@ export function BillsView({
   async function handleDeleteBill() {
     if (!confirmDelete) return;
     setSaving(true);
+    const target = confirmDelete;
     try {
-      const res = await fetch("/api/bills", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Hapus Tagihan: ${target.title}`,
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: confirmDelete.id }),
+        url: "/api/bills",
+        body: { id: target.id },
+        onOptimistic: () => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            bills: prev.bills.filter((b) => b.id !== target.id),
+          }));
+        },
       });
-      if (res.ok) {
+      if (result.ok) {
         setConfirmDelete(null);
         setEditingBill(null);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSaving(false);

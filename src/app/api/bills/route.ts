@@ -63,7 +63,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = createBillSchema.parse(body);
 
-    await db.insert(bookBills).values({
+    const [inserted] = await db.insert(bookBills).values({
       entityId: parsed.entityId,
       title: parsed.title.trim(),
       amountIdr: parsed.amountIdr,
@@ -74,7 +74,7 @@ export async function POST(request: Request) {
       status: "UNPAID",
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id: inserted.insertId });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to create bill" },

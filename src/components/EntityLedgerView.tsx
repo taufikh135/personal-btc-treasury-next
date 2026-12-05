@@ -9,7 +9,8 @@ import {
   getLocalDateKey,
   toLocalDateTimeInput,
 } from "@/lib/format";
-import { queueOfflineTx, type OfflineTxItem } from "@/lib/offline-db";
+import type { OfflineTxItem } from "@/lib/offline-db";
+import { mutateWithOfflineFallback } from "@/lib/offline-sync";
 import { GoalsView } from "./GoalsView";
 import { BillsView } from "./BillsView";
 import {
@@ -42,7 +43,40 @@ interface EntityLedgerViewProps {
   pendingOffline: OfflineTxItem[];
   onRefresh: () => Promise<void>;
   onSyncOffline: () => Promise<void>;
+  onOptimistic?: (updater: (prev: TreasuryOverview) => TreasuryOverview) => void;
   onGoAccountTab: () => void;
+}
+
+function applyTxBalanceDelta(
+  accounts: TreasuryOverview["accounts"],
+  txType: string,
+  amountIdr: number,
+  fromAccountId: number | null | undefined,
+  toAccountId: number | null | undefined,
+  sign: 1 | -1
+) {
+  const delta = amountIdr * sign;
+  return accounts.map((acc) => {
+    let change = 0;
+    if (
+      (txType === "EXPENSE" ||
+        txType === "SPEND" ||
+        txType === "TRANSFER" ||
+        txType === "CROSS_BOOK_TRANSFER") &&
+      fromAccountId === acc.id
+    ) {
+      change -= delta;
+    }
+    if (
+      (txType === "INCOME" ||
+        txType === "RESTORE_PEG" ||
+        txType === "TRANSFER") &&
+      toAccountId === acc.id
+    ) {
+      change += delta;
+    }
+    return change === 0 ? acc : { ...acc, balanceIdr: acc.balanceIdr + change };
+  });
 }
 
 const TX_OPTIONS: Array<{ id: EntityTxType; label: string }> = [
@@ -59,6 +93,7 @@ export function EntityLedgerView({
   pendingOffline,
   onRefresh,
   onSyncOffline,
+  onOptimistic,
   onGoAccountTab,
 }: EntityLedgerViewProps) {
   const blurCls = privacyBlur ? "blur-sm select-none" : "";
@@ -155,52 +190,70 @@ export function EntityLedgerView({
       ? new Date(occurredAt).toISOString()
       : new Date().toISOString();
 
-    if (!isOnline) {
-      await queueOfflineTx({
-        entityId: entity.id,
-        clientTxId,
-        txType,
-        amountIdr: idrNum,
-        fromAccountId: needsFrom ? fromAccountId : undefined,
-        toAccountId: needsTo ? resolvedToAccountId : undefined,
-        category: category || undefined,
-        note: note || undefined,
-        occurredAt: occurredIso,
-        status: "PENDING",
-      });
-      setAmountIdr("");
-      setCategory("");
-      setNote("");
-      setShowCreateModal(false);
-      setSubmitting(false);
-      await onSyncOffline();
-      return;
-    }
+    const payloadTx = {
+      entityId: entity.id,
+      clientTxId,
+      txType,
+      amountIdr: idrNum,
+      fromAccountId: needsFrom ? fromAccountId : undefined,
+      toAccountId: needsTo ? resolvedToAccountId : undefined,
+      category: category || undefined,
+      note: note || undefined,
+      occurredAt: occurredIso,
+    };
 
     try {
-      const res = await fetch("/api/transactions", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Catat ${txType}: ${formatIdr(idrNum)}`,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityId: entity.id,
-          clientTxId,
-          txType,
-          amountIdr: idrNum,
-          fromAccountId: needsFrom ? fromAccountId : undefined,
-          toAccountId: needsTo ? resolvedToAccountId : undefined,
-          category: category || undefined,
-          note: note || undefined,
-          occurredAt: occurredIso,
-        }),
+        url: "/api/transactions",
+        body: payloadTx,
+        isCreate: true,
+        onOptimistic: (tempId) => {
+          onOptimistic?.((prev) => {
+            const nextAccounts = applyTxBalanceDelta(
+              prev.accounts,
+              txType,
+              idrNum,
+              payloadTx.fromAccountId,
+              payloadTx.toAccountId,
+              1
+            );
+            const optimisticTx: LedgerTransaction = {
+              id: tempId,
+              entityId: entity.id,
+              clientTxId,
+              txType,
+              amountIdr: idrNum,
+              amountUsd: null,
+              amountBtc: null,
+              fxRateUsed: null,
+              fromAccountId: payloadTx.fromAccountId ?? null,
+              toAccountId: payloadTx.toAccountId ?? null,
+              category: category || null,
+              note: note || null,
+              occurredAt: occurredIso,
+            };
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              transactions: [optimisticTx, ...prev.transactions],
+            };
+          });
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Gagal mencatat transaksi");
+      if (!result.ok) throw new Error(result.error ?? "Gagal mencatat transaksi");
 
       setAmountIdr("");
       setCategory("");
       setNote("");
       setShowCreateModal(false);
-      await onRefresh();
+      if (result.offline) {
+        await onSyncOffline();
+      } else {
+        await onRefresh();
+      }
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Gagal menyimpan");
     } finally {
@@ -234,36 +287,81 @@ export function EntityLedgerView({
     if (!amt || amt <= 0) return;
     setSavingEdit(true);
     setEditMsg("");
+    const editPayload = {
+      id: editingTx.id,
+      txType: editTxType,
+      amountIdr: amt,
+      fromAccountId:
+        editTxType === "EXPENSE" || editTxType === "TRANSFER"
+          ? editFromId
+          : null,
+      toAccountId:
+        editTxType === "INCOME" || editTxType === "TRANSFER"
+          ? editToId
+          : null,
+      category:
+        editTxType === "EXPENSE" || editTxType === "INCOME"
+          ? editCategory || null
+          : null,
+      note: editNote || null,
+      occurredAt: editOccurredAt
+        ? new Date(editOccurredAt).toISOString()
+        : undefined,
+    };
+    const oldTx = editingTx;
     try {
-      const res = await fetch("/api/transactions", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Edit ${editTxType}: ${formatIdr(amt)}`,
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: editingTx.id,
-          txType: editTxType,
-          amountIdr: amt,
-          fromAccountId:
-            editTxType === "EXPENSE" || editTxType === "TRANSFER"
-              ? editFromId
-              : null,
-          toAccountId:
-            editTxType === "INCOME" || editTxType === "TRANSFER"
-              ? editToId
-              : null,
-          category:
-            editTxType === "EXPENSE" || editTxType === "INCOME"
-              ? editCategory || null
-              : null,
-          note: editNote || null,
-          occurredAt: editOccurredAt
-            ? new Date(editOccurredAt).toISOString()
-            : undefined,
-        }),
+        url: "/api/transactions",
+        body: editPayload,
+        onOptimistic: () => {
+          onOptimistic?.((prev) => {
+            const reverted = applyTxBalanceDelta(
+              prev.accounts,
+              oldTx.txType,
+              oldTx.amountIdr,
+              oldTx.fromAccountId,
+              oldTx.toAccountId,
+              -1
+            );
+            const nextAccounts = applyTxBalanceDelta(
+              reverted,
+              editTxType,
+              amt,
+              editPayload.fromAccountId,
+              editPayload.toAccountId,
+              1
+            );
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              transactions: prev.transactions.map((t) =>
+                t.id === oldTx.id
+                  ? {
+                      ...t,
+                      txType: editTxType,
+                      amountIdr: amt,
+                      fromAccountId: editPayload.fromAccountId,
+                      toAccountId: editPayload.toAccountId,
+                      category: editPayload.category,
+                      note: editPayload.note,
+                      occurredAt: editPayload.occurredAt ?? t.occurredAt,
+                    }
+                  : t
+              ),
+            };
+          });
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Gagal mengubah transaksi");
+      if (!result.ok) throw new Error(result.error ?? "Gagal mengubah transaksi");
       setEditingTx(null);
-      await onRefresh();
+      if (result.offline) {
+        await onSyncOffline();
+      } else {
+        await onRefresh();
+      }
     } catch (err) {
       setEditMsg(err instanceof Error ? err.message : "Error");
     } finally {
@@ -275,17 +373,40 @@ export function EntityLedgerView({
     if (!editingTx) return;
     setSavingEdit(true);
     setEditMsg("");
+    const oldTx = editingTx;
     try {
-      const res = await fetch("/api/transactions", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Hapus transaksi ${formatIdr(oldTx.amountIdr)}`,
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: editingTx.id }),
+        url: "/api/transactions",
+        body: { id: oldTx.id },
+        onOptimistic: () => {
+          onOptimistic?.((prev) => {
+            const nextAccounts = applyTxBalanceDelta(
+              prev.accounts,
+              oldTx.txType,
+              oldTx.amountIdr,
+              oldTx.fromAccountId,
+              oldTx.toAccountId,
+              -1
+            );
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              transactions: prev.transactions.filter((t) => t.id !== oldTx.id),
+            };
+          });
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Gagal menghapus transaksi");
+      if (!result.ok) throw new Error(result.error ?? "Gagal menghapus transaksi");
       setEditingTx(null);
       setConfirmDeleteTx(false);
-      await onRefresh();
+      if (result.offline) {
+        await onSyncOffline();
+      } else {
+        await onRefresh();
+      }
     } catch (err) {
       setEditMsg(err instanceof Error ? err.message : "Error");
     } finally {
@@ -299,6 +420,8 @@ export function EntityLedgerView({
         data={data}
         privacyBlur={privacyBlur}
         onRefresh={onRefresh}
+        onSyncOffline={onSyncOffline}
+        onOptimistic={onOptimistic}
         onBack={() => setShowGoals(false)}
       />
     );
@@ -310,6 +433,8 @@ export function EntityLedgerView({
         data={data}
         privacyBlur={privacyBlur}
         onRefresh={onRefresh}
+        onSyncOffline={onSyncOffline}
+        onOptimistic={onOptimistic}
         onBack={() => setShowBills(false)}
       />
     );

@@ -67,6 +67,7 @@ export async function POST(request: Request) {
       ? new Date(parsed.occurredAt)
       : new Date();
 
+    let createdId: number | undefined;
     await db.transaction(async (tx) => {
       const [inserted] = await tx.insert(bookObligations).values({
         entityId: parsed.entityId,
@@ -80,6 +81,7 @@ export async function POST(request: Request) {
         status: "OPEN",
       });
 
+      createdId = inserted.insertId;
       await tx.insert(obligationEvents).values({
         obligationId: inserted.insertId,
         eventType: "CREATE",
@@ -130,7 +132,7 @@ export async function POST(request: Request) {
       }
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id: createdId });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to save obligation" },
@@ -147,6 +149,7 @@ export async function PATCH(request: Request) {
       ...body,
     });
 
+    let createdId: number | undefined;
     await db.transaction(async (tx) => {
       const [row] = await tx
         .select()
@@ -305,7 +308,7 @@ export async function PATCH(request: Request) {
       }
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id: createdId });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Operation failed" },
@@ -319,6 +322,7 @@ export async function DELETE(request: Request) {
     const body = await request.json();
     const parsed = deleteObligationSchema.parse(body);
 
+    let createdId: number | undefined;
     await db.transaction(async (tx) => {
       const revertEventCash = async (
         direction: "PAYABLE" | "RECEIVABLE",
@@ -411,7 +415,7 @@ export async function DELETE(request: Request) {
       await tx.delete(bookObligations).where(eq(bookObligations.id, obl.id));
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, id: createdId });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Delete failed" },

@@ -41,8 +41,11 @@ export async function POST(request: Request) {
     const parsed = bodySchema.parse(json);
     const items = "transactions" in parsed ? parsed.transactions : [parsed];
 
-    const results: Array<{ clientTxId: string; status: "created" | "deduplicated" }> =
-      [];
+    const results: Array<{
+      id?: number;
+      clientTxId: string;
+      status: "created" | "deduplicated";
+    }> = [];
 
     for (const item of items) {
       const existing = await db
@@ -51,10 +54,15 @@ export async function POST(request: Request) {
         .where(eq(ledgerTransactions.clientTxId, item.clientTxId));
 
       if (existing.length > 0) {
-        results.push({ clientTxId: item.clientTxId, status: "deduplicated" });
+        results.push({
+          id: existing[0].id,
+          clientTxId: item.clientTxId,
+          status: "deduplicated",
+        });
         continue;
       }
 
+      let createdTxId: number | undefined;
       await db.transaction(async (tx) => {
         const occurredAtDate = item.occurredAt
           ? new Date(item.occurredAt)
@@ -78,6 +86,7 @@ export async function POST(request: Request) {
           occurredAt: occurredAtDate,
           syncedAt: new Date(),
         });
+        createdTxId = inserted.insertId;
 
         switch (item.txType) {
           case "BORROW": {
@@ -278,10 +287,10 @@ export async function POST(request: Request) {
         }
       });
 
-      results.push({ clientTxId: item.clientTxId, status: "created" });
+      results.push({ id: createdTxId, clientTxId: item.clientTxId, status: "created" });
     }
 
-    return NextResponse.json({ ok: true, results });
+    return NextResponse.json({ ok: true, id: results[0]?.id, results });
   } catch (err) {
     console.error("Transaction error:", err);
     return NextResponse.json(

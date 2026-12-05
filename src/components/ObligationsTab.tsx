@@ -7,6 +7,7 @@ import {
   formatIdr,
   toLocalDateTimeInput,
 } from "@/lib/format";
+import { mutateWithOfflineFallback } from "@/lib/offline-sync";
 import {
   CalendarClock,
   CheckCircle2,
@@ -23,12 +24,16 @@ interface ObligationsTabProps {
   data: TreasuryOverview;
   privacyBlur: boolean;
   onRefresh: () => Promise<void>;
+  onSyncOffline?: () => Promise<void>;
+  onOptimistic?: (updater: (prev: TreasuryOverview) => TreasuryOverview) => void;
 }
 
 export function ObligationsTab({
   data,
   privacyBlur,
   onRefresh,
+  onSyncOffline,
+  onOptimistic,
 }: ObligationsTabProps) {
   const blurCls = privacyBlur ? "blur-sm select-none" : "";
   const entity = data.activeEntity;
@@ -142,30 +147,78 @@ export function ObligationsTab({
     if (!counterparty.trim() || !amt || amt <= 0) return;
     setSubmitting(true);
     setMsg("");
+    const occIso = occurredAt
+      ? new Date(occurredAt).toISOString()
+      : new Date().toISOString();
+    const cashAccId = affectCash && cashAccountId ? cashAccountId : undefined;
+    const payload = {
+      entityId: entity.id,
+      direction,
+      counterparty: counterparty.trim(),
+      amountIdr: amt,
+      occurredAt: occIso,
+      dueDate: dueDate || undefined,
+      note: note || undefined,
+      affectCashAccountId: cashAccId,
+    };
     try {
-      const res = await fetch("/api/obligations", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label: `Catat ${direction === "PAYABLE" ? "Utang" : "Piutang"}: ${payload.counterparty}`,
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityId: entity.id,
-          direction,
-          counterparty: counterparty.trim(),
-          amountIdr: amt,
-          occurredAt: occurredAt ? new Date(occurredAt).toISOString() : undefined,
-          dueDate: dueDate || undefined,
-          note: note || undefined,
-          affectCashAccountId:
-            affectCash && cashAccountId ? cashAccountId : undefined,
-        }),
+        url: "/api/obligations",
+        body: payload,
+        isCreate: true,
+        onOptimistic: (tempId) => {
+          onOptimistic?.((prev) => {
+            const cashDelta = direction === "PAYABLE" ? amt : -amt;
+            const nextAccounts = cashAccId
+              ? prev.accounts.map((a) =>
+                  a.id === cashAccId
+                    ? { ...a, balanceIdr: a.balanceIdr + cashDelta }
+                    : a
+                )
+              : prev.accounts;
+            const newObl: BookObligation = {
+              id: tempId,
+              entityId: entity.id,
+              direction,
+              counterparty: payload.counterparty,
+              totalAmountIdr: amt,
+              remainingAmountIdr: amt,
+              occurredAt: occIso,
+              dueDate: payload.dueDate ?? null,
+              note: payload.note ?? null,
+              status: "OPEN",
+              createdAt: occIso,
+              events: [
+                {
+                  id: tempId - 1,
+                  obligationId: tempId,
+                  eventType: "CREATE",
+                  amountIdr: amt,
+                  accountId: cashAccId ?? null,
+                  note: payload.note || "Pencatatan awal",
+                  occurredAt: occIso,
+                },
+              ],
+            };
+            return {
+              ...prev,
+              accounts: nextAccounts,
+              obligations: [newObl, ...prev.obligations],
+            };
+          });
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Gagal menyimpan");
+      if (!result.ok) throw new Error(result.error ?? "Gagal menyimpan");
       setCounterparty("");
       setAmountIdr("");
       setDueDate("");
       setNote("");
       setShowCreateModal(false);
-      await onRefresh();
+      if (result.offline) await onSyncOffline?.();
+      else await onRefresh();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Error");
     } finally {
@@ -177,64 +230,172 @@ export function ObligationsTab({
     e.preventDefault();
     if (!selectedObl) return;
     setSavingDetail(true);
+    const target = selectedObl;
+    let offlineQueued = false;
     try {
       if (detailTab === "META") {
-        await fetch("/api/obligations", {
+        const metaPayload = {
+          action: "UPDATE_META",
+          id: target.id,
+          counterparty: editCounterparty.trim() || undefined,
+          occurredAt: editOccurredAt
+            ? new Date(editOccurredAt).toISOString()
+            : undefined,
+          dueDate: editDueDate || null,
+          note: editNote || null,
+        };
+        const res = await mutateWithOfflineFallback({
+          entityId: entity.id,
+          label: `Edit ${target.counterparty}`,
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "UPDATE_META",
-            id: selectedObl.id,
-            counterparty: editCounterparty.trim() || undefined,
-            occurredAt: editOccurredAt
-              ? new Date(editOccurredAt).toISOString()
-              : undefined,
-            dueDate: editDueDate || null,
-            note: editNote || null,
-          }),
+          url: "/api/obligations",
+          body: metaPayload,
+          onOptimistic: () => {
+            onOptimistic?.((prev) => ({
+              ...prev,
+              obligations: prev.obligations.map((o) =>
+                o.id === target.id
+                  ? {
+                      ...o,
+                      counterparty: metaPayload.counterparty ?? o.counterparty,
+                      occurredAt: metaPayload.occurredAt ?? o.occurredAt,
+                      dueDate: metaPayload.dueDate,
+                      note: metaPayload.note,
+                    }
+                  : o
+              ),
+            }));
+          },
         });
+        offlineQueued = res.offline;
       } else if (detailTab === "PAYMENT") {
         const payAmt = Number(actionAmount);
         if (!payAmt || payAmt <= 0) return;
-        await fetch("/api/obligations", {
+        const accId =
+          actionWithCash && actionAccountId ? actionAccountId : undefined;
+        const occIso = actionDateTime
+          ? new Date(actionDateTime).toISOString()
+          : new Date().toISOString();
+        const res = await mutateWithOfflineFallback({
+          entityId: entity.id,
+          label: `Bayar ${target.counterparty}: ${formatIdr(payAmt)}`,
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          url: "/api/obligations",
+          body: {
             action: "PAYMENT",
-            id: selectedObl.id,
+            id: target.id,
             paymentAmountIdr: payAmt,
-            occurredAt: actionDateTime
-              ? new Date(actionDateTime).toISOString()
-              : undefined,
-            accountId:
-              actionWithCash && actionAccountId ? actionAccountId : undefined,
+            occurredAt: occIso,
+            accountId: accId,
             note: actionNote || undefined,
-          }),
+          },
+          onOptimistic: () => {
+            onOptimistic?.((prev) => {
+              const cashDelta = target.direction === "PAYABLE" ? -payAmt : payAmt;
+              const nextAccounts = accId
+                ? prev.accounts.map((a) =>
+                    a.id === accId
+                      ? { ...a, balanceIdr: a.balanceIdr + cashDelta }
+                      : a
+                  )
+                : prev.accounts;
+              return {
+                ...prev,
+                accounts: nextAccounts,
+                obligations: prev.obligations.map((o) => {
+                  if (o.id !== target.id) return o;
+                  const nextRem = Math.max(0, o.remainingAmountIdr - payAmt);
+                  return {
+                    ...o,
+                    remainingAmountIdr: nextRem,
+                    status: nextRem === 0 ? "PAID" : "OPEN",
+                    events: [
+                      {
+                        id: -Date.now(),
+                        obligationId: o.id,
+                        eventType: "PAYMENT",
+                        amountIdr: payAmt,
+                        accountId: accId ?? null,
+                        note: actionNote || null,
+                        occurredAt: occIso,
+                      },
+                      ...o.events,
+                    ],
+                  };
+                }),
+              };
+            });
+          },
         });
+        offlineQueued = res.offline;
         setActionAmount("");
         setActionNote("");
       } else if (detailTab === "TOPUP") {
         const topAmt = Number(actionAmount);
         if (!topAmt || topAmt <= 0) return;
-        await fetch("/api/obligations", {
+        const accId =
+          actionWithCash && actionAccountId ? actionAccountId : undefined;
+        const occIso = actionDateTime
+          ? new Date(actionDateTime).toISOString()
+          : new Date().toISOString();
+        const res = await mutateWithOfflineFallback({
+          entityId: entity.id,
+          label: `Tambah ${target.counterparty}: ${formatIdr(topAmt)}`,
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          url: "/api/obligations",
+          body: {
             action: "TOPUP",
-            id: selectedObl.id,
+            id: target.id,
             amountIdr: topAmt,
-            occurredAt: actionDateTime
-              ? new Date(actionDateTime).toISOString()
-              : undefined,
-            accountId:
-              actionWithCash && actionAccountId ? actionAccountId : undefined,
+            occurredAt: occIso,
+            accountId: accId,
             note: actionNote || undefined,
-          }),
+          },
+          onOptimistic: () => {
+            onOptimistic?.((prev) => {
+              const cashDelta = target.direction === "PAYABLE" ? topAmt : -topAmt;
+              const nextAccounts = accId
+                ? prev.accounts.map((a) =>
+                    a.id === accId
+                      ? { ...a, balanceIdr: a.balanceIdr + cashDelta }
+                      : a
+                  )
+                : prev.accounts;
+              return {
+                ...prev,
+                accounts: nextAccounts,
+                obligations: prev.obligations.map((o) =>
+                  o.id === target.id
+                    ? {
+                        ...o,
+                        totalAmountIdr: o.totalAmountIdr + topAmt,
+                        remainingAmountIdr: o.remainingAmountIdr + topAmt,
+                        status: "OPEN",
+                        events: [
+                          {
+                            id: -Date.now(),
+                            obligationId: o.id,
+                            eventType: "TOPUP",
+                            amountIdr: topAmt,
+                            accountId: accId ?? null,
+                            note: actionNote || null,
+                            occurredAt: occIso,
+                          },
+                          ...o.events,
+                        ],
+                      }
+                    : o
+                ),
+              };
+            });
+          },
         });
+        offlineQueued = res.offline;
         setActionAmount("");
         setActionNote("");
       }
-      await onRefresh();
+      if (offlineQueued) await onSyncOffline?.();
+      else await onRefresh();
     } finally {
       setSavingDetail(false);
     }
@@ -243,23 +404,42 @@ export function ObligationsTab({
   async function handleConfirmDelete() {
     if (!confirmDelete) return;
     setSavingDetail(true);
+    const del = confirmDelete;
     try {
       const payload =
-        confirmDelete.mode === "ITEM"
-          ? { id: confirmDelete.targetId, revertCash }
-          : { eventId: confirmDelete.targetId, revertCash };
+        del.mode === "ITEM"
+          ? { id: del.targetId, revertCash }
+          : { eventId: del.targetId, revertCash };
 
-      const res = await fetch("/api/obligations", {
+      const result = await mutateWithOfflineFallback({
+        entityId: entity.id,
+        label:
+          del.mode === "ITEM"
+            ? `Hapus ${del.label}`
+            : `Hapus mutasi ${del.label}`,
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        url: "/api/obligations",
+        body: payload,
+        onOptimistic: () => {
+          onOptimistic?.((prev) => ({
+            ...prev,
+            obligations:
+              del.mode === "ITEM"
+                ? prev.obligations.filter((o) => o.id !== del.targetId)
+                : prev.obligations.map((o) => ({
+                    ...o,
+                    events: o.events.filter((ev) => ev.id !== del.targetId),
+                  })),
+          }));
+        },
       });
-      if (res.ok) {
-        if (confirmDelete.mode === "ITEM") {
+      if (result.ok) {
+        if (del.mode === "ITEM") {
           setSelectedId(null);
         }
         setConfirmDelete(null);
-        await onRefresh();
+        if (result.offline) await onSyncOffline?.();
+        else await onRefresh();
       }
     } finally {
       setSavingDetail(false);

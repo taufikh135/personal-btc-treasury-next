@@ -19,10 +19,25 @@ export interface OfflineTxItem {
   status: "PENDING" | "FAILED";
 }
 
+export interface OfflineMutation {
+  queueId: string;
+  createdAt: number;
+  entityId: number;
+  label: string;
+  method: "POST" | "PATCH" | "DELETE";
+  url: string;
+  body?: Record<string, unknown>;
+  tempId?: number;
+}
+
 interface TreasuryOfflineDB {
   pendingTx: {
     key: string;
     value: OfflineTxItem;
+  };
+  mutationQueue: {
+    key: string;
+    value: OfflineMutation;
   };
   cachedState: {
     key: string;
@@ -37,10 +52,13 @@ function getOfflineDb() {
     throw new Error("IndexedDB only available in browser");
   }
   if (!dbPromise) {
-    dbPromise = openDB<TreasuryOfflineDB>("btc-treasury-offline", 1, {
+    dbPromise = openDB<TreasuryOfflineDB>("btc-treasury-offline", 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains("pendingTx")) {
           db.createObjectStore("pendingTx", { keyPath: "clientTxId" });
+        }
+        if (!db.objectStoreNames.contains("mutationQueue")) {
+          db.createObjectStore("mutationQueue", { keyPath: "queueId" });
         }
         if (!db.objectStoreNames.contains("cachedState")) {
           db.createObjectStore("cachedState", { keyPath: "key" });
@@ -83,4 +101,19 @@ export async function getCachedDashboard<T>(): Promise<{
   const row = await db.get("cachedState", "dashboard");
   if (!row) return null;
   return { data: row.data as T, updatedAt: row.updatedAt };
+}
+
+export async function queueOfflineMutation(mut: OfflineMutation) {
+  const db = await getOfflineDb();
+  await db.put("mutationQueue", mut);
+}
+
+export async function getPendingMutations(): Promise<OfflineMutation[]> {
+  const db = await getOfflineDb();
+  return db.getAll("mutationQueue");
+}
+
+export async function removeOfflineMutation(queueId: string) {
+  const db = await getOfflineDb();
+  await db.delete("mutationQueue", queueId);
 }

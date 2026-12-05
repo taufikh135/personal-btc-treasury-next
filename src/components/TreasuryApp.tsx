@@ -5,11 +5,12 @@ import type { TreasuryOverview } from "@/types/treasury";
 import { formatIdr } from "@/lib/format";
 import {
   getCachedDashboard,
+  getPendingMutations,
   getPendingOfflineTxs,
-  removeOfflineTx,
   setCachedDashboard,
   type OfflineTxItem,
 } from "@/lib/offline-db";
+import { syncAllOfflineQueues } from "@/lib/offline-sync";
 import { MonitorTab } from "./MonitorTab";
 import { RiskTab } from "./RiskTab";
 import { AuditTab } from "./AuditTab";
@@ -77,11 +78,28 @@ export function TreasuryApp() {
   const [pinCheckedOnce, setPinCheckedOnce] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [pendingOffline, setPendingOffline] = useState<OfflineTxItem[]>([]);
+  const [pendingMutationCount, setPendingMutationCount] = useState(0);
+
+  const applyOptimistic = useCallback(
+    (updater: (prev: TreasuryOverview) => TreasuryOverview) => {
+      setData((prev) => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        void setCachedDashboard(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const loadPendingOffline = useCallback(async () => {
     try {
-      const items = await getPendingOfflineTxs();
+      const [items, muts] = await Promise.all([
+        getPendingOfflineTxs(),
+        getPendingMutations(),
+      ]);
       setPendingOffline(items);
+      setPendingMutationCount(items.length + muts.length);
     } catch {
       // Ignore SSR/IndexedDB unavailable
     }
@@ -126,32 +144,10 @@ export function TreasuryApp() {
   const syncOfflineQueue = useCallback(async () => {
     await loadPendingOffline();
     if (!navigator.onLine) return;
-    const items = await getPendingOfflineTxs();
-    if (items.length === 0) return;
-
     try {
-      const res = await fetch("/api/transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          transactions: items.map((it) => ({
-            entityId: it.entityId ?? 2,
-            clientTxId: it.clientTxId,
-            txType: it.txType,
-            amountIdr: it.amountIdr,
-            fromAccountId: it.fromAccountId,
-            toAccountId: it.toAccountId,
-            category: it.category,
-            note: it.note,
-            occurredAt: it.occurredAt,
-          })),
-        }),
-      });
-      if (res.ok) {
-        for (const it of items) {
-          await removeOfflineTx(it.clientTxId);
-        }
-        await loadPendingOffline();
+      const { syncedCount } = await syncAllOfflineQueues();
+      await loadPendingOffline();
+      if (syncedCount > 0) {
         await fetchOverview(false);
       }
     } catch {
@@ -609,6 +605,26 @@ export function TreasuryApp() {
         </div>
       </header>
 
+      {/* Global Offline / Pending Sync Banner */}
+      {(!isOnline || pendingMutationCount > 0) && (
+        <div className="flex items-center justify-between border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] font-medium text-amber-800">
+          <span>
+            {!isOnline
+              ? `Mode Offline${pendingMutationCount > 0 ? ` · ${pendingMutationCount} perubahan antre sync` : " · perubahan disimpan lokal"}`
+              : `${pendingMutationCount} perubahan offline siap disinkronkan`}
+          </span>
+          {isOnline && pendingMutationCount > 0 && (
+            <button
+              type="button"
+              onClick={() => void syncOfflineQueue()}
+              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[10px] font-bold text-white active:scale-95"
+            >
+              Sync Sekarang
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Main Scrollable Content */}
       <main className="flex-1 overflow-y-auto px-4 pt-4 pb-24">
         {isTreasury ? (
@@ -653,6 +669,7 @@ export function TreasuryApp() {
                 pendingOffline={pendingOffline}
                 onRefresh={() => fetchOverview(false)}
                 onSyncOffline={syncOfflineQueue}
+                onOptimistic={applyOptimistic}
                 onGoAccountTab={() => setChildTab("account")}
               />
             )}
@@ -661,6 +678,8 @@ export function TreasuryApp() {
                 data={data}
                 privacyBlur={privacyBlur}
                 onRefresh={() => fetchOverview(false)}
+                onSyncOffline={syncOfflineQueue}
+                onOptimistic={applyOptimistic}
               />
             )}
             {childTab === "reports" && (
@@ -671,6 +690,8 @@ export function TreasuryApp() {
                 data={data}
                 privacyBlur={privacyBlur}
                 onRefresh={() => fetchOverview(false)}
+                onSyncOffline={syncOfflineQueue}
+                onOptimistic={applyOptimistic}
                 onArchiveBook={handleArchiveEntity}
               />
             )}
