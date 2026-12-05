@@ -238,8 +238,8 @@ export function SettingsTab({ data, onRefresh }: SettingsTabProps) {
               </button>
             )}
             <p className="mt-1 text-[10px] text-slate-400">
-              PIN hanya diminta di browser Web Desktop; perangkat Mobile otomatis
-              melewati kunci PIN agar tetap lancar offline.
+              Centang &quot;Ingat perangkat ini&quot; saat membuka Vault jika ingin
+              perangkat tersebut langsung masuk tanpa PIN (termasuk saat offline).
             </p>
           </div>
 

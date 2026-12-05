@@ -49,16 +49,7 @@ import {
 type ParentTabId = "monitor" | "risk" | "audit" | "settings";
 type ChildTabId = "ledger" | "obligations" | "reports" | "account";
 
-function isMobileClient(): boolean {
-  if (typeof window === "undefined") return false;
-  const ua = navigator.userAgent || "";
-  const isMobileUa =
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
-  const isTouchNarrow =
-    navigator.maxTouchPoints > 0 &&
-    (window.matchMedia?.("(max-width: 767px)")?.matches ?? false);
-  return isMobileUa || isTouchNarrow;
-}
+const REMEMBER_DEVICE_KEY = "btc_treasury_remember_device";
 
 export function TreasuryApp() {
   const [data, setData] = useState<TreasuryOverview | null>(null);
@@ -84,7 +75,6 @@ export function TreasuryApp() {
   const [privacyBlur, setPrivacyBlur] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pinCheckedOnce, setPinCheckedOnce] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [pendingOffline, setPendingOffline] = useState<OfflineTxItem[]>([]);
 
@@ -112,7 +102,10 @@ export function TreasuryApp() {
         await setCachedDashboard(json);
         if (!pinCheckedOnce) {
           setPrivacyBlur(json.settings.privacyModeDefault);
-          if (json.settings.hasPin && !isMobileClient()) {
+          const remembered =
+            typeof window !== "undefined" &&
+            window.localStorage.getItem(REMEMBER_DEVICE_KEY) === "1";
+          if (json.settings.hasPin && !remembered) {
             setLocked(true);
           }
           setPinCheckedOnce(true);
@@ -168,7 +161,6 @@ export function TreasuryApp() {
 
   useEffect(() => {
     const initTimer = window.setTimeout(() => {
-      setIsMobile(isMobileClient());
       setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
       void fetchOverview(false);
       void loadPendingOffline();
@@ -270,7 +262,18 @@ export function TreasuryApp() {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-slate-50 text-slate-900 shadow-xl">
       {locked && (
-        <LockScreen onUnlock={() => setLocked(false)} />
+        <LockScreen
+          onUnlock={(rememberDevice) => {
+            if (typeof window !== "undefined") {
+              if (rememberDevice) {
+                window.localStorage.setItem(REMEMBER_DEVICE_KEY, "1");
+              } else {
+                window.localStorage.removeItem(REMEMBER_DEVICE_KEY);
+              }
+            }
+            setLocked(false);
+          }}
+        />
       )}
 
       {/* Parent / Child Switcher Modal */}
@@ -588,10 +591,15 @@ export function TreasuryApp() {
             />
           </button>
 
-          {data.settings.hasPin && !isMobile && (
+          {data.settings.hasPin && (
             <button
               type="button"
-              onClick={() => setLocked(true)}
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  window.localStorage.removeItem(REMEMBER_DEVICE_KEY);
+                }
+                setLocked(true);
+              }}
               title="Kunci Aplikasi"
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 active:scale-95"
             >

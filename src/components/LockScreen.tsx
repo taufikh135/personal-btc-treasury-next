@@ -4,11 +4,12 @@ import { useState } from "react";
 import { Lock, ShieldCheck } from "lucide-react";
 
 interface LockScreenProps {
-  onUnlock: () => void;
+  onUnlock: (rememberDevice: boolean) => void;
 }
 
 export function LockScreen({ onUnlock }: LockScreenProps) {
   const [pin, setPin] = useState("");
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
 
@@ -24,7 +25,7 @@ export function LockScreen({ onUnlock }: LockScreenProps) {
         body: JSON.stringify({ pin }),
       });
       if (res.ok) {
-        onUnlock();
+        onUnlock(rememberDevice);
       } else {
         setError("PIN salah. Coba lagi.");
         setPin("");
@@ -60,6 +61,16 @@ export function LockScreen({ onUnlock }: LockScreenProps) {
             placeholder="••••••"
             className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center text-2xl tracking-[0.4em] text-slate-900 outline-none focus:border-indigo-500"
           />
+
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            <input
+              type="checkbox"
+              checked={rememberDevice}
+              onChange={(e) => setRememberDevice(e.target.checked)}
+              className="h-4 w-4 rounded accent-indigo-600"
+            />
+            <span>Ingat perangkat ini (tanpa PIN berikutnya)</span>
+          </label>
 
           {error && (
             <p className="text-center text-xs font-medium text-rose-600">
